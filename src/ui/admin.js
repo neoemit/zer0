@@ -165,11 +165,13 @@
   document.addEventListener('click', (event) => {
     const closeButton = event.target.closest('[data-close-dialog]');
     if (!closeButton) return;
+    // #qr-dialog is dismissed by its own module (src/ui/qr-dialog.js), which
+    // also has to drop the in-flight request and revoke the blob URL.
     const dialog = document.getElementById(closeButton.dataset.closeDialog);
-    if (dialog) closeDialog(dialog);
+    if (dialog && !dialog.hasAttribute('data-qr-dialog')) closeDialog(dialog);
   });
 
-  for (const dialog of document.querySelectorAll('dialog')) {
+  for (const dialog of document.querySelectorAll('dialog:not([data-qr-dialog])')) {
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) closeDialog(dialog);
     });

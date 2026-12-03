@@ -350,6 +350,8 @@ curl -o qr.png http://localhost:3000/qr/abc123
 
 `GET /api/admin/qr/:code` goes through the same `authorizeAdmin` check as the rest of the admin API and answers `Cache-Control: no-store`. `GET /qr/:code` is public because it only encodes the short URL the redirect already serves; it is rate limited and cached for 5 minutes. Both answer `404` for an unknown or malformed slug and `400` for a format other than `png`/`svg`.
 
+The client picks the token per surface, because the two surfaces store it under different keys: `/admin` uses `zer0:adminToken`, while the ADMIN_ONLY_MODE create page stores the token it validated under `zer0:createAdminToken`. `src/ui/qr-dialog.js` reads the current surface's key first and falls back to the other, so the QR button works on the create page without ever visiting `/admin`.
+
 Three implementation traps are easy to walk back into:
 
 - **The route must send bytes.** `reply.send(dataUrl.replace('data:image/png;base64,', ''))` with `image/png` transmits base64 *text*: the dialog opens, `<img>` reports `naturalWidth 0`, and no browser can decode it. Send `Buffer.from(base64, 'base64')` or `QRCode.toBuffer()` and set `content-length`.

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Script } from 'node:vm';
+import QRCode from 'qrcode';
 
 import { buildApp } from '../src/app.js';
 
@@ -182,19 +184,44 @@ test('both pages ship the QR dialog markup and client', async () => {
     const response = await app.inject({ method: 'GET', url });
     assert.equal(response.statusCode, 200, `${url} must render`);
     assert.match(response.body, /id="qr-dialog"/, `${url} must include the dialog`);
+    assert.match(response.body, /id="qr-dialog"[^>]*data-qr-dialog/, `${url} must mark the dialog as QR-owned`);
     assert.match(response.body, /src="\/assets\/qr-dialog\.js"/, `${url} must load the QR client`);
     assert.match(response.body, /id="qr-download-svg"/, `${url} must offer the SVG download`);
   }
   await app.close();
 });
 
-test('the QR client asset is served', async () => {
+test('the admin-only home page advertises the mode the QR client branches on', async () => {
+  const { app } = await makeApp({ adminOnlyMode: true, adminToken: 'secret' });
+  const response = await app.inject({ method: 'GET', url: '/' });
+
+  assert.equal(response.statusCode, 200);
+  assert.match(response.body, /data-admin-only="true"/);
+  assert.match(response.body, /id="qr-dialog"/);
+  await app.close();
+});
+
+test('the encoded QR carries the short URL, not the destination', async () => {
+  const { app } = await makeApp();
+  const response = await app.inject({ method: 'GET', url: '/qr/abc123' });
+  const expected = await QRCode.toBuffer('http://sho.rt/abc123', {
+    errorCorrectionLevel: 'M',
+    margin: 2,
+    width: 256,
+    type: 'png',
+  });
+
+  assert.deepEqual(response.rawPayload, expected, 'a QR encoding the destination URL instead of the short link must fail here');
+  await app.close();
+});
+
+test('the QR client asset is served and parses', async () => {
   const { app } = await makeApp();
   const response = await app.inject({ method: 'GET', url: '/assets/qr-dialog.js' });
 
   assert.equal(response.statusCode, 200);
   assert.match(response.headers['content-type'], /^text\/javascript/);
-  assert.match(response.body, /showModal/);
+  assert.doesNotThrow(() => new Script(response.body, { filename: 'qr-dialog.js' }));
   await app.close();
 });
 

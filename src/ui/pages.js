@@ -341,7 +341,7 @@ export function renderQrDialog({ width = 256 } = {}) {
   // Shared by the public create page and the admin dashboard, so the dialog
   // markup and the QR client live in one place (see src/ui/qr-dialog.js).
   return `
-      <dialog id="qr-dialog" class="dialog qr-dialog" aria-labelledby="qr-title">
+      <dialog id="qr-dialog" class="dialog qr-dialog" data-qr-dialog aria-labelledby="qr-title">
         <div class="dialog-layout">
           <header class="dialog-header">
             <div>

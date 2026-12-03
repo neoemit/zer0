@@ -18,7 +18,7 @@
  *   and Firefox; the dialog does not wait for it.
  */
 (() => {
-  const tokenStorageKey = 'zer0:adminToken';
+  const tokenKeys = { admin: 'zer0:adminToken', creator: 'zer0:createAdminToken' };
   const dialog = document.querySelector('#qr-dialog');
   if (!dialog) return;
 
@@ -43,12 +43,25 @@
   let pngBlob = null;
   let svgBlob = null;
 
-  function readToken() {
+  function readStored(key) {
     try {
-      return localStorage.getItem(tokenStorageKey) || '';
+      return localStorage.getItem(key) || '';
     } catch {
       return '';
     }
+  }
+
+  /**
+   * The dashboard keeps its token under `zer0:adminToken`; the ADMIN_ONLY_MODE
+   * create page keeps the token it validated under `zer0:createAdminToken`
+   * (src/ui/public.js). Read the surface's own key first so the QR button works
+   * on the create page without visiting /admin, then fall back to the other one
+   * for the case where only one has been set.
+   */
+  function readToken() {
+    const own = onAdminPage ? tokenKeys.admin : tokenKeys.creator;
+    const other = onAdminPage ? tokenKeys.creator : tokenKeys.admin;
+    return readStored(own) || readStored(other);
   }
 
   function setStatus(message, tone = '') {
@@ -145,9 +158,19 @@
     const token = readToken();
 
     if ((onAdminPage || adminOnlyMode) && !token) {
+      // Tear down any request still in flight, otherwise it keeps its runId and
+      // paints this token prompt over with another link's image.
+      generation += 1;
+      controller?.abort();
+      controller = null;
       resetForNewLink(shortUrl);
       if (!dialog.open) dialog.showModal();
-      setStatus('Enter the admin token to load QR codes.', 'error');
+      setStatus(
+        onAdminPage
+          ? 'Enter the admin token to load QR codes.'
+          : 'Unlock link creation first — the QR code uses the same admin token.',
+        'error',
+      );
       return;
     }
 
@@ -191,22 +214,27 @@
 
     const copied = await clipboardAttempt;
     if (runId !== generation) return;
-    setStatus(copied ? 'PNG copied to the clipboard.' : '', copied ? 'success' : '');
+    setStatus(copied ? 'PNG copied to the clipboard.' : 'QR code ready.', 'success');
   }
 
   async function downloadSvg() {
     if (!current) return;
+    const { code, token } = current;
     const runId = generation;
     elements.downloadSvg.disabled = true;
     try {
-      if (!svgBlob) {
-        const response = await requestQr(current.code, 'svg', current.token, controller?.signal);
+      let blob = svgBlob;
+      if (!blob) {
+        const response = await requestQr(code, 'svg', token, controller?.signal);
         if (response.status === 401 || response.status === 403) window.dispatchEvent(new CustomEvent('zer0:unauthorized'));
         if (!response.ok) throw new Error(describeFailure(response));
-        svgBlob = await response.blob();
+        blob = await response.blob();
+        // Check before caching, not after: a response that arrives once the
+        // dialog has moved to another link must not become that link's SVG.
+        if (runId !== generation) return;
+        svgBlob = blob;
       }
-      if (runId !== generation) return;
-      download(svgBlob, safeFilename(current.code, 'svg'));
+      download(blob, safeFilename(code, 'svg'));
       setStatus('SVG downloaded.', 'success');
     } catch (error) {
       if (error.name === 'AbortError' || runId !== generation) return;
@@ -238,11 +266,24 @@
 
   elements.downloadSvg.addEventListener('click', downloadSvg);
 
+  let pointerDownOnBackdrop = false;
+
+  dialog.addEventListener('pointerdown', (event) => {
+    pointerDownOnBackdrop = event.target === dialog;
+  });
+
   dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) dialog.close();
+    // Both ends of the click must land on the backdrop. A click's target is the
+    // common ancestor of mousedown and mouseup, so selecting the short URL and
+    // releasing outside the panel otherwise reports the dialog and closes it.
+    if (event.target === dialog && pointerDownOnBackdrop) dialog.close();
+    pointerDownOnBackdrop = false;
   });
 
   dialog.addEventListener('close', () => {
+    // Reopening in the same task queues this event after the new open(), so
+    // skip teardown while the dialog is open again.
+    if (dialog.open) return;
     generation += 1;
     controller?.abort();
     controller = null;

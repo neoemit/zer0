@@ -331,6 +331,33 @@ The dashboard:
 
 The frontend remains build-free. Shared CSS and JavaScript are served from `/assets/*`, and the System / Light / Dark theme preference is shared across all HTML pages.
 
+### QR codes
+
+Every link can be rendered as a QR code in PNG or SVG. Both the admin dashboard (`QR` action per row) and the public create page (`QR code` button on the result) open the same dialog: the PNG is copied to the clipboard when it arrives and both formats can be downloaded as `qr-<slug>.png` / `qr-<slug>.svg`.
+
+```bash
+# PNG (image/png, 256x256) - admin token required
+curl -H 'X-Admin-Token: $ADMIN_TOKEN' -o qr.png \
+  http://localhost:3000/api/admin/qr/abc123
+
+# SVG - admin token required
+curl -H 'X-Admin-Token: $ADMIN_TOKEN' -o qr.svg \
+  'http://localhost:3000/api/admin/qr/abc123?format=svg'
+
+# Same PNG without a token, for the create page in the default (non admin-only) mode
+curl -o qr.png http://localhost:3000/qr/abc123
+```
+
+`GET /api/admin/qr/:code` goes through the same `authorizeAdmin` check as the rest of the admin API and answers `Cache-Control: no-store`. `GET /qr/:code` is public because it only encodes the short URL the redirect already serves; it is rate limited and cached for 5 minutes. Both answer `404` for an unknown or malformed slug and `400` for a format other than `png`/`svg`.
+
+Three implementation traps are easy to walk back into:
+
+- **The route must send bytes.** `reply.send(dataUrl.replace('data:image/png;base64,', ''))` with `image/png` transmits base64 *text*: the dialog opens, `<img>` reports `naturalWidth 0`, and no browser can decode it. Send `Buffer.from(base64, 'base64')` or `QRCode.toBuffer()` and set `content-length`.
+- **A native `<dialog>` needs `showModal()`.** Toggling `hidden` or a class never displays it. Open the dialog *before* the fetch so a `401`/`404`/`500` is visible instead of looking like a dead click.
+- **Six body cells need six headers.** The admin row gained a QR cell; without the matching `<th>` the Validity and Actions columns render under the wrong labels.
+
+The QR client (`src/ui/qr-dialog.js`) also guards three race conditions the first version had. Each open bumps a generation counter so a slow response for link A can never repaint the dialog, clipboard, or download for link B; downloads stay disabled until the current PNG has arrived, so a failed fetch cannot save the previous link's image as `qr-<newslug>.png`; and the clipboard write is started synchronously in the click handler with a `Promise<Blob>` so it still counts as a user gesture in Safari and Firefox.
+
 ## 🧪 Development
 
 ```bash

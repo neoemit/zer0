@@ -1,0 +1,258 @@
+/**
+ * QR dialog for both surfaces: the admin dashboard and the public create page.
+ *
+ * Markup lives in renderQrDialog() (src/ui/pages.js); this module only wires
+ * behaviour. Every bug fixed here is one a reviewer called out on the original
+ * patch, so the reasoning is kept next to the code:
+ *
+ * - The dialog is opened with showModal() *before* the fetch, so a 401/404/500
+ *   or an offline error is visible instead of looking like a dead click.
+ * - Only one response may paint the dialog: each open bumps a generation
+ *   counter and any response from an older generation is dropped, so a slow
+ *   fetch for link A can never overwrite link B (or the clipboard).
+ * - Downloads stay disabled until the PNG for the current link has arrived, and
+ *   the previous blob URL is revoked on every open/close, so "Download PNG" can
+ *   never save the previous link's code under the new link's name.
+ * - The clipboard write is started synchronously in the click handler (with a
+ *   Promise<Blob> for image/png) so it still counts as a user gesture in Safari
+ *   and Firefox; the dialog does not wait for it.
+ */
+(() => {
+  const tokenStorageKey = 'zer0:adminToken';
+  const dialog = document.querySelector('#qr-dialog');
+  if (!dialog) return;
+
+  const elements = {
+    title: dialog.querySelector('#qr-title'),
+    image: dialog.querySelector('#qr-image'),
+    placeholder: dialog.querySelector('#qr-placeholder'),
+    link: dialog.querySelector('#qr-link'),
+    status: dialog.querySelector('#qr-status'),
+    downloadPng: dialog.querySelector('#qr-download-png'),
+    downloadSvg: dialog.querySelector('#qr-download-svg'),
+  };
+
+  const bodyForPage = document.body;
+  const adminOnlyMode = bodyForPage?.dataset.adminOnly === 'true';
+  const onAdminPage = bodyForPage?.classList.contains('admin-page') === true;
+
+  let generation = 0;
+  let controller = null;
+  let current = null;
+  let pngUrl = null;
+  let pngBlob = null;
+  let svgBlob = null;
+
+  function readToken() {
+    try {
+      return localStorage.getItem(tokenStorageKey) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function setStatus(message, tone = '') {
+    if (!elements.status) return;
+    elements.status.textContent = message;
+    if (tone) elements.status.dataset.tone = tone;
+    else delete elements.status.dataset.tone;
+  }
+
+  function releasePngUrl() {
+    if (pngUrl) URL.revokeObjectURL(pngUrl);
+    pngUrl = null;
+  }
+
+  function resetForNewLink(shortUrl) {
+    releasePngUrl();
+    pngBlob = null;
+    svgBlob = null;
+    current = null;
+    elements.image.hidden = true;
+    elements.image.removeAttribute('src');
+    elements.image.alt = '';
+    elements.placeholder.hidden = false;
+    elements.placeholder.textContent = 'Generating QR code…';
+    if (elements.link) elements.link.textContent = shortUrl;
+    elements.downloadPng.disabled = true;
+    elements.downloadSvg.disabled = true;
+    setStatus('');
+  }
+
+  function endpointFor(code) {
+    // The admin dashboard always goes through the gated route so the token is
+    // validated (constant-time, lockout-protected) and the response is no-store.
+    // The create page only needs the token in ADMIN_ONLY_MODE; in the default
+    // mode it has none, so it uses the public route that encodes the same
+    // already-public short URL.
+    if (onAdminPage || adminOnlyMode) return { url: `/api/admin/qr/${encodeURIComponent(code)}`, needsToken: true };
+    return { url: `/qr/${encodeURIComponent(code)}`, needsToken: false };
+  }
+
+  function requestQr(code, format, token, signal) {
+    const { url, needsToken } = endpointFor(code);
+    const separator = url.includes('?') ? '&' : '?';
+    const headers = {};
+    if (needsToken) headers['X-Admin-Token'] = token;
+    return fetch(`${url}${separator}format=${format}`, { headers, signal, cache: 'no-store' });
+  }
+
+  function describeFailure(response) {
+    if (response.status === 401) return 'The admin token was rejected. Sign in again to load QR codes.';
+    if (response.status === 503) return 'QR codes are disabled until ADMIN_TOKEN is configured on the server.';
+    if (response.status === 404) return 'This link no longer exists, so it has no QR code.';
+    if (response.status === 429) return 'Too many QR requests. Wait a moment and try again.';
+    return `Could not load the QR code (HTTP ${response.status}).`;
+  }
+
+  /** Copies the PNG, using the same promise the dialog renders, at gesture time. */
+  function copyPngToClipboard(blobPromise) {
+    if (!window.isSecureContext || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      return Promise.resolve(false);
+    }
+    let item;
+    try {
+      item = new ClipboardItem({ 'image/png': blobPromise });
+    } catch {
+      return Promise.resolve(false);
+    }
+    return navigator.clipboard.write([item]).then(() => true, () => false);
+  }
+
+  function download(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.rel = 'noopener';
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    // Revoking immediately can cancel the download in some browsers.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function safeFilename(code, extension) {
+    const slug = String(code).replace(/[^A-Za-z0-9_-]/g, '') || 'link';
+    return `qr-${slug}.${extension}`;
+  }
+
+  async function open(trigger) {
+    const code = trigger.dataset.qrCode || '';
+    if (!code) return;
+
+    const shortUrl = trigger.dataset.qrUrl || `${window.location.origin}/${code}`;
+    const token = readToken();
+
+    if ((onAdminPage || adminOnlyMode) && !token) {
+      resetForNewLink(shortUrl);
+      if (!dialog.open) dialog.showModal();
+      setStatus('Enter the admin token to load QR codes.', 'error');
+      return;
+    }
+
+    const runId = ++generation;
+    controller?.abort();
+    controller = new AbortController();
+    const signal = controller.signal;
+
+    resetForNewLink(shortUrl);
+    current = { code, token, shortUrl };
+    if (!dialog.open) dialog.showModal();
+
+    const pngRequest = requestQr(code, 'png', token, signal);
+    const pngPromise = pngRequest.then(async (response) => {
+      if (response.status === 401 || response.status === 403) window.dispatchEvent(new CustomEvent('zer0:unauthorized'));
+      if (!response.ok) throw new Error(describeFailure(response));
+      return response.blob();
+    });
+    // Attach a no-op rejection handler so a failed fetch does not surface as an
+    // unhandled rejection when the clipboard attempt is the only consumer left.
+    pngPromise.catch(() => {});
+    const clipboardAttempt = copyPngToClipboard(pngPromise);
+
+    try {
+      const blob = await pngPromise;
+      if (runId !== generation) return;
+      pngBlob = blob;
+      pngUrl = URL.createObjectURL(blob);
+      elements.image.src = pngUrl;
+      elements.image.alt = `QR code for ${shortUrl}`;
+      elements.image.hidden = false;
+      elements.placeholder.hidden = true;
+      elements.downloadPng.disabled = false;
+      elements.downloadSvg.disabled = false;
+    } catch (error) {
+      if (runId !== generation || error.name === 'AbortError') return;
+      elements.placeholder.textContent = 'QR code unavailable';
+      setStatus(error.message, 'error');
+      return;
+    }
+
+    const copied = await clipboardAttempt;
+    if (runId !== generation) return;
+    setStatus(copied ? 'PNG copied to the clipboard.' : '', copied ? 'success' : '');
+  }
+
+  async function downloadSvg() {
+    if (!current) return;
+    const runId = generation;
+    elements.downloadSvg.disabled = true;
+    try {
+      if (!svgBlob) {
+        const response = await requestQr(current.code, 'svg', current.token, controller?.signal);
+        if (response.status === 401 || response.status === 403) window.dispatchEvent(new CustomEvent('zer0:unauthorized'));
+        if (!response.ok) throw new Error(describeFailure(response));
+        svgBlob = await response.blob();
+      }
+      if (runId !== generation) return;
+      download(svgBlob, safeFilename(current.code, 'svg'));
+      setStatus('SVG downloaded.', 'success');
+    } catch (error) {
+      if (error.name === 'AbortError' || runId !== generation) return;
+      setStatus(error.message, 'error');
+    } finally {
+      if (runId === generation) elements.downloadSvg.disabled = false;
+    }
+  }
+
+  document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const trigger = event.target.closest('[data-qr-code]');
+    if (trigger) {
+      event.preventDefault();
+      open(trigger);
+      return;
+    }
+    const closer = event.target.closest('[data-close-dialog]');
+    if (closer && closer.getAttribute('data-close-dialog') === 'qr-dialog' && dialog.open) {
+      dialog.close();
+    }
+  });
+
+  elements.downloadPng.addEventListener('click', () => {
+    if (!pngBlob || !current) return;
+    download(pngBlob, safeFilename(current.code, 'png'));
+    setStatus('PNG downloaded.', 'success');
+  });
+
+  elements.downloadSvg.addEventListener('click', downloadSvg);
+
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+
+  dialog.addEventListener('close', () => {
+    generation += 1;
+    controller?.abort();
+    controller = null;
+    current = null;
+    pngBlob = null;
+    svgBlob = null;
+    releasePngUrl();
+    elements.image.hidden = true;
+    elements.image.removeAttribute('src');
+    elements.downloadPng.disabled = true;
+    elements.downloadSvg.disabled = true;
+  });
+})();

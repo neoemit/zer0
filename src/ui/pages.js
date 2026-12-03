@@ -10,7 +10,7 @@ export function renderHomePage({ siteKey, captchaEnabled, retentionDays, adminOn
     title: 'zer0 URL shortener',
     bodyClass: 'public-page',
     styles: ['/assets/public.css'],
-    scripts: ['/assets/public.js'],
+    scripts: ['/assets/public.js', '/assets/qr-dialog.js'],
     captchaScript: captchaEnabled,
     bodyAttributes: `data-admin-only="${adminOnlyMode}"`,
     content: `
@@ -103,6 +103,7 @@ export function renderHomePage({ siteKey, captchaEnabled, retentionDays, adminOn
           </section>
         </section>
       </main>
+      ${renderQrDialog()}
       ${renderFooter()}
     `,
   });
@@ -115,7 +116,7 @@ export function renderAdminPage({ siteKey = '', captchaEnabled = false } = {}) {
     title: 'zer0 admin',
     bodyClass: 'admin-page',
     styles: ['/assets/admin.css'],
-    scripts: ['/assets/admin.js'],
+    scripts: ['/assets/admin.js', '/assets/qr-dialog.js'],
     captchaScript: captchaEnabled,
     content: `
       ${renderSiteHeader({ homeLink: true })}
@@ -330,9 +331,40 @@ export function renderAdminPage({ siteKey = '', captchaEnabled = false } = {}) {
         </form>
       </dialog>
 
+      ${renderQrDialog()}
       ${renderFooter()}
     `,
   });
+}
+
+export function renderQrDialog({ width = 256 } = {}) {
+  // Shared by the public create page and the admin dashboard, so the dialog
+  // markup and the QR client live in one place (see src/ui/qr-dialog.js).
+  return `
+      <dialog id="qr-dialog" class="dialog qr-dialog" aria-labelledby="qr-title">
+        <div class="dialog-layout">
+          <header class="dialog-header">
+            <div>
+              <p class="section-kicker">Shareable code</p>
+              <h2 id="qr-title">QR code</h2>
+            </div>
+            <button type="button" class="icon-text-button" data-close-dialog="qr-dialog">Close</button>
+          </header>
+          <div class="dialog-content qr-content">
+            <div class="qr-figure">
+              <img id="qr-image" class="qr-image" width="${width}" height="${width}" alt="" hidden>
+              <p id="qr-placeholder" class="qr-placeholder">Generating QR code…</p>
+            </div>
+            <p id="qr-link" class="qr-link"></p>
+            <p id="qr-status" class="status-message" aria-live="polite"></p>
+          </div>
+          <footer class="dialog-footer">
+            <button type="button" id="qr-download-png" class="button button-secondary" disabled>Download PNG</button>
+            <button type="button" id="qr-download-svg" class="button button-secondary" disabled>Download SVG</button>
+          </footer>
+        </div>
+      </dialog>
+  `;
 }
 
 export function renderInvalidLinkPage() {

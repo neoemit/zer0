@@ -7,6 +7,7 @@ const assetDefinitions = {
   'theme.js': { type: 'text/javascript; charset=utf-8', file: './theme.js' },
   'public.js': { type: 'text/javascript; charset=utf-8', file: './public.js' },
   'admin.js': { type: 'text/javascript; charset=utf-8', file: './admin.js' },
+  'qr-dialog.js': { type: 'text/javascript; charset=utf-8', file: './qr-dialog.js' },
 };
 
 const assets = new Map(Object.entries(assetDefinitions).map(([name, definition]) => [

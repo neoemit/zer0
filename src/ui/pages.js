@@ -359,6 +359,7 @@ export function renderQrDialog({ width = 256 } = {}) {
             <p id="qr-status" class="status-message" aria-live="polite"></p>
           </div>
           <footer class="dialog-footer">
+            <button type="button" id="qr-copy" class="button button-primary" disabled>Copy PNG</button>
             <button type="button" id="qr-download-png" class="button button-secondary" disabled>Download PNG</button>
             <button type="button" id="qr-download-svg" class="button button-secondary" disabled>Download SVG</button>
           </footer>

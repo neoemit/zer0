@@ -622,6 +622,13 @@ h3 {
   width: min(calc(100% - 2rem), 420px);
 }
 
+/* Three actions in the footer: let them wrap on narrow screens instead of
+   squeezing "Download SVG" into a clipped button. */
+.qr-dialog .dialog-footer {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .qr-content {
   text-align: center;
 }

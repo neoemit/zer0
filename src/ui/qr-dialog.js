@@ -13,9 +13,8 @@
  * - Downloads stay disabled until the PNG for the current link has arrived, and
  *   the previous blob URL is revoked on every open/close, so "Download PNG" can
  *   never save the previous link's code under the new link's name.
- * - The clipboard write is started synchronously in the click handler (with a
- *   Promise<Blob> for image/png) so it still counts as a user gesture in Safari
- *   and Firefox; the dialog does not wait for it.
+ * - The clipboard is only written from the explicit Copy PNG button. Opening a
+ *   QR never replaces what the user already had on the clipboard.
  */
 (() => {
   const tokenKeys = { admin: 'zer0:adminToken', creator: 'zer0:createAdminToken' };
@@ -28,6 +27,7 @@
     placeholder: dialog.querySelector('#qr-placeholder'),
     link: dialog.querySelector('#qr-link'),
     status: dialog.querySelector('#qr-status'),
+    copy: dialog.querySelector('#qr-copy'),
     downloadPng: dialog.querySelector('#qr-download-png'),
     downloadSvg: dialog.querySelector('#qr-download-svg'),
   };
@@ -87,6 +87,8 @@
     elements.placeholder.hidden = false;
     elements.placeholder.textContent = 'Generating QR code…';
     if (elements.link) elements.link.textContent = shortUrl;
+    elements.copy.disabled = true;
+    elements.copy.textContent = 'Copy PNG';
     elements.downloadPng.disabled = true;
     elements.downloadSvg.disabled = true;
     setStatus('');
@@ -118,18 +120,30 @@
     return `Could not load the QR code (HTTP ${response.status}).`;
   }
 
-  /** Copies the PNG, using the same promise the dialog renders, at gesture time. */
-  function copyPngToClipboard(blobPromise) {
+  /**
+   * Copies the PNG the dialog is showing. Explicit by design: opening a QR must
+   * not replace whatever the user already had on the clipboard, so this only
+   * runs from the Copy PNG button, with the blob already in hand.
+   */
+  async function copyPng() {
+    if (!pngBlob || !current) return;
+    const runId = generation;
     if (!window.isSecureContext || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-      return Promise.resolve(false);
+      setStatus('This browser cannot put images on the clipboard. Use Download PNG instead.', 'error');
+      return;
     }
-    let item;
     try {
-      item = new ClipboardItem({ 'image/png': blobPromise });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+      if (runId !== generation) return;
+      setStatus('PNG copied to the clipboard.', 'success');
+      elements.copy.textContent = 'Copied';
+      setTimeout(() => {
+        if (elements.copy.textContent === 'Copied') elements.copy.textContent = 'Copy PNG';
+      }, 1600);
     } catch {
-      return Promise.resolve(false);
+      if (runId !== generation) return;
+      setStatus('Could not copy the image. Use Download PNG instead.', 'error');
     }
-    return navigator.clipboard.write([item]).then(() => true, () => false);
   }
 
   function download(blob, filename) {
@@ -190,9 +204,8 @@
       return response.blob();
     });
     // Attach a no-op rejection handler so a failed fetch does not surface as an
-    // unhandled rejection when the clipboard attempt is the only consumer left.
+    // unhandled rejection when nothing is awaiting it.
     pngPromise.catch(() => {});
-    const clipboardAttempt = copyPngToClipboard(pngPromise);
 
     try {
       const blob = await pngPromise;
@@ -203,6 +216,7 @@
       elements.image.alt = `QR code for ${shortUrl}`;
       elements.image.hidden = false;
       elements.placeholder.hidden = true;
+      elements.copy.disabled = false;
       elements.downloadPng.disabled = false;
       elements.downloadSvg.disabled = false;
     } catch (error) {
@@ -212,9 +226,8 @@
       return;
     }
 
-    const copied = await clipboardAttempt;
     if (runId !== generation) return;
-    setStatus(copied ? 'PNG copied to the clipboard.' : 'QR code ready.', 'success');
+    setStatus('QR code ready.', 'success');
   }
 
   async function downloadSvg() {
@@ -258,6 +271,8 @@
     }
   });
 
+  elements.copy.addEventListener('click', copyPng);
+
   elements.downloadPng.addEventListener('click', () => {
     if (!pngBlob || !current) return;
     download(pngBlob, safeFilename(current.code, 'png'));
@@ -293,6 +308,7 @@
     releasePngUrl();
     elements.image.hidden = true;
     elements.image.removeAttribute('src');
+    elements.copy.disabled = true;
     elements.downloadPng.disabled = true;
     elements.downloadSvg.disabled = true;
   });

@@ -107,7 +107,7 @@ class FakeElement {
 
 function buildDialog() {
   const dialog = new FakeElement('dialog');
-  for (const selector of ['#qr-title', '#qr-image', '#qr-placeholder', '#qr-link', '#qr-status', '#qr-download-png', '#qr-download-svg']) {
+  for (const selector of ['#qr-title', '#qr-image', '#qr-placeholder', '#qr-link', '#qr-status', '#qr-copy', '#qr-download-png', '#qr-download-svg']) {
     dialog.childrenBySelector.set(selector, new FakeElement('div'));
   }
   dialog.setAttribute('data-qr-dialog', '');
@@ -125,7 +125,7 @@ function makeTrigger({ code, url }) {
  * Boots the client against a shim. `responses` lets a test hold a request open
  * and answer it later, which is how the stale-response cases are driven.
  */
-function boot({ adminOnly = false, onAdminPage = false, tokens = {} } = {}) {
+function boot({ adminOnly = false, onAdminPage = false, tokens = {}, secureContext = false, clipboard = true } = {}) {
   const dialog = buildDialog();
   const store = new Map(Object.entries(tokens));
 
@@ -188,13 +188,33 @@ function boot({ adminOnly = false, onAdminPage = false, tokens = {} } = {}) {
   const dispatched = [];
   const window = {
     location: { origin: 'http://sho.rt' },
-    isSecureContext: false,
+    isSecureContext: secureContext,
     dispatchEvent(event) {
       dispatched.push(event.type);
       return true;
     },
     addEventListener() {},
   };
+
+  const copies = [];
+  const navigatorShim = clipboard
+    ? {
+      clipboard: {
+        write: async (items) => {
+          const [item] = items;
+          const blob = await item.getType('image/png');
+          copies.push({ types: item.types, marker: blob?.marker });
+        },
+      },
+    }
+    : {};
+
+  class ClipboardItemShim {
+    constructor(values) {
+      this.types = Object.keys(values);
+      this.getType = (type) => values[type];
+    }
+  }
 
   const localStorage = {
     getItem: (key) => (store.has(key) ? store.get(key) : null),
@@ -205,12 +225,13 @@ function boot({ adminOnly = false, onAdminPage = false, tokens = {} } = {}) {
   const context = vm.createContext({
     window,
     document,
-    navigator: {},
+    navigator: navigatorShim,
     localStorage,
     Element: FakeElement,
     URL: URLShim,
     fetch: fetchShim,
     AbortController,
+    ClipboardItem: clipboard ? ClipboardItemShim : undefined,
     CustomEvent: class CustomEvent {
       constructor(type) {
         this.type = type;
@@ -230,6 +251,7 @@ function boot({ adminOnly = false, onAdminPage = false, tokens = {} } = {}) {
     placeholder: dialog.childrenBySelector.get('#qr-placeholder'),
     link: dialog.childrenBySelector.get('#qr-link'),
     status: dialog.childrenBySelector.get('#qr-status'),
+    copy: dialog.childrenBySelector.get('#qr-copy'),
     downloadPng: dialog.childrenBySelector.get('#qr-download-png'),
     downloadSvg: dialog.childrenBySelector.get('#qr-download-svg'),
   };
@@ -239,6 +261,7 @@ function boot({ adminOnly = false, onAdminPage = false, tokens = {} } = {}) {
     elements,
     requests,
     dispatched,
+    copies,
     downloads: created,
     objectUrls,
     click: (trigger) => document.fire('click', { target: trigger, preventDefault() {} }),
@@ -265,10 +288,12 @@ test('default public page fetches the public route without a token', async () =>
   assert.equal(app.elements.image.alt, 'QR code for http://sho.rt/abc123');
   assert.equal(app.elements.image.hidden, false);
   assert.equal(app.elements.placeholder.hidden, true);
+  assert.equal(app.elements.copy.disabled, false);
   assert.equal(app.elements.downloadPng.disabled, false);
   assert.equal(app.elements.downloadSvg.disabled, false);
   assert.equal(app.elements.status.textContent, 'QR code ready.');
   assert.equal(app.elements.status.dataset.tone, 'success');
+  assert.equal(app.copies.length, 0, 'opening the dialog must not touch the clipboard');
 });
 
 test('the admin-only create page uses the token public.js actually stored', async () => {
@@ -331,6 +356,39 @@ test('a stale response cannot repaint the dialog or the download for a newer lin
   const anchor = app.downloads.at(-1);
   assert.equal(anchor.download, 'qr-bbb.png');
   assert.equal(app.objectUrls.get(anchor.href).marker, 'PNG-bbb');
+});
+
+test('Copy PNG writes the shown image, and only when asked', async () => {
+  const app = boot({ secureContext: true });
+  await app.click(makeTrigger({ code: 'abc123', url: 'http://sho.rt/abc123' }));
+  app.requests[0].respond(200, 'PNG-abc123');
+  await flush();
+
+  assert.equal(app.copies.length, 0, 'a successful load must not copy anything by itself');
+
+  await app.elements.copy.fire('click');
+  await flush();
+
+  assert.equal(app.copies.length, 1);
+  assert.deepEqual([...app.copies[0].types], ['image/png']);
+  assert.equal(app.copies[0].marker, 'PNG-abc123', 'the copied bytes must be the QR the user is looking at');
+  assert.equal(app.elements.status.textContent, 'PNG copied to the clipboard.');
+  assert.equal(app.elements.status.dataset.tone, 'success');
+  assert.equal(app.elements.copy.textContent, 'Copied');
+});
+
+test('Copy PNG explains itself when the browser cannot write images', async () => {
+  const app = boot({ secureContext: false });
+  await app.click(makeTrigger({ code: 'abc123', url: 'http://sho.rt/abc123' }));
+  app.requests[0].respond(200, 'PNG-abc123');
+  await flush();
+
+  await app.elements.copy.fire('click');
+  await flush();
+
+  assert.equal(app.copies.length, 0);
+  assert.match(app.elements.status.textContent, /cannot put images on the clipboard/i);
+  assert.equal(app.elements.status.dataset.tone, 'error');
 });
 
 test('closing and reopening in the same task keeps the new run alive', async () => {

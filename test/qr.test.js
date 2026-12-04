@@ -186,6 +186,7 @@ test('both pages ship the QR dialog markup and client', async () => {
     assert.match(response.body, /id="qr-dialog"/, `${url} must include the dialog`);
     assert.match(response.body, /id="qr-dialog"[^>]*data-qr-dialog/, `${url} must mark the dialog as QR-owned`);
     assert.match(response.body, /src="\/assets\/qr-dialog\.js"/, `${url} must load the QR client`);
+    assert.match(response.body, /id="qr-copy"/, `${url} must offer the explicit copy action`);
     assert.match(response.body, /id="qr-download-svg"/, `${url} must offer the SVG download`);
   }
   await app.close();

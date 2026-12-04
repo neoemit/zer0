@@ -333,7 +333,7 @@ The frontend remains build-free. Shared CSS and JavaScript are served from `/ass
 
 ### QR codes
 
-Every link can be rendered as a QR code in PNG or SVG. Both the admin dashboard (`QR` action per row) and the public create page (`QR code` button on the result) open the same dialog: the PNG is copied to the clipboard when it arrives and both formats can be downloaded as `qr-<slug>.png` / `qr-<slug>.svg`.
+Every link can be rendered as a QR code in PNG or SVG. Both the admin dashboard (`QR` action per row) and the public create page (`QR code` button on the result) open the same dialog: **Copy PNG** puts the code on the clipboard on demand (opening the dialog never touches the clipboard), and both formats download as `qr-<slug>.png` / `qr-<slug>.svg`.
 
 ```bash
 # PNG (image/png, 256x256) - admin token required

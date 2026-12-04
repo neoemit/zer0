@@ -149,6 +149,7 @@
         <div class="result-actions">
           <button type="button" class="button button-primary" data-copy-url="${escapeAttribute(data.shortUrl)}">Copy link</button>
           <a class="button button-secondary" href="${escapeAttribute(data.shortUrl)}" target="_blank" rel="noopener noreferrer">Open link</a>
+          <button type="button" class="button button-secondary" data-qr-code="${escapeAttribute(data.code)}" data-qr-url="${escapeAttribute(data.shortUrl)}">QR code</button>
         </div>
       `, 'success');
       form.reset();
@@ -159,6 +160,10 @@
       submit.disabled = false;
       submit.textContent = 'Create short link';
     }
+  });
+
+  window.addEventListener('zer0:unauthorized', () => {
+    lockCreator('The admin token was rejected. Enter the correct token to continue.');
   });
 
   result.addEventListener('click', async (event) => {

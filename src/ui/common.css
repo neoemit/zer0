@@ -615,6 +615,56 @@ h3 {
   width: min(calc(100% - 2rem), 480px);
 }
 
+/* QR dialog — shared by the admin dashboard and the create page.
+   Declared before the mobile media query so the full-width bottom-sheet rule
+   below still wins on small screens (the bug in the original patch). */
+.qr-dialog {
+  width: min(calc(100% - 2rem), 420px);
+}
+
+/* Three actions in the footer: let them wrap on narrow screens instead of
+   squeezing "Download SVG" into a clipped button. */
+.qr-dialog .dialog-footer {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.qr-content {
+  text-align: center;
+}
+
+.qr-figure {
+  display: grid;
+  place-items: center;
+  min-height: 256px;
+}
+
+.qr-image {
+  width: min(256px, 100%);
+  height: auto;
+  aspect-ratio: 1 / 1;
+  padding: 0.5rem;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.qr-placeholder {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.qr-placeholder[hidden],
+.qr-image[hidden] {
+  display: none;
+}
+
+.qr-link {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  word-break: break-all;
+}
+
 .danger-text {
   color: var(--danger);
 }

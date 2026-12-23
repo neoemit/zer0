@@ -111,6 +111,9 @@
   elements.exportData.addEventListener('click', exportLinks);
   elements.openImport.addEventListener('click', openImportDialog);
   elements.logout.addEventListener('click', logout);
+  // qr-dialog.js asks for a logout when the QR fetch is rejected with a 401,
+  // matching what edit/delete/export/import already do on a rotated token.
+  window.addEventListener('zer0:unauthorized', logout);
 
   elements.pageSize.addEventListener('change', () => {
     state.pageSize = normalizePageSize(elements.pageSize.value);
@@ -162,11 +165,13 @@
   document.addEventListener('click', (event) => {
     const closeButton = event.target.closest('[data-close-dialog]');
     if (!closeButton) return;
+    // #qr-dialog is dismissed by its own module (src/ui/qr-dialog.js), which
+    // also has to drop the in-flight request and revoke the blob URL.
     const dialog = document.getElementById(closeButton.dataset.closeDialog);
-    if (dialog) closeDialog(dialog);
+    if (dialog && !dialog.hasAttribute('data-qr-dialog')) closeDialog(dialog);
   });
 
-  for (const dialog of document.querySelectorAll('dialog')) {
+  for (const dialog of document.querySelectorAll('dialog:not([data-qr-dialog])')) {
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) closeDialog(dialog);
     });
@@ -347,6 +352,7 @@
               <th scope="col">Destination</th>
               ${sortHeader('totalClicks', 'Clicks')}
               ${sortHeader('validity', 'Validity')}
+              <th scope="col"><span class="sr-only">QR code</span></th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -390,6 +396,11 @@
           <div class="validity-inline">
             <span class="status-badge" data-tone="${validity.tone}">${escapeHtml(validity.label)}</span>
             <span class="validity-detail">${escapeHtml(validity.detail)}</span>
+          </div>
+        </td>
+        <td data-label="QR code">
+          <div class="row-actions">
+            <button type="button" class="row-action" data-qr-code="${escapeAttribute(link.code)}" data-qr-url="${escapeAttribute(link.shortUrl)}">QR</button>
           </div>
         </td>
         <td data-label="Actions">

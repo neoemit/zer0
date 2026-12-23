@@ -6,6 +6,7 @@ import { HotCache } from './cache.js';
 import { captchaCanBeSkipped, makeCode, normalizeTargetUrl, sanitizeCustomSlug, validateCustomSlug } from './core.js';
 import { verifyCaptcha } from './captcha.js';
 import { geolocateIp as defaultGeolocateIp } from './geoip.js';
+import { registerQrRoutes } from './qr-routes.js';
 import { getUiAsset } from './ui/assets.js';
 import {
   renderAdminPage,
@@ -228,6 +229,14 @@ export async function buildApp(opts) {
     const deleted = await store.deleteAll();
     cache.clear();
     return { deleted };
+  });
+
+  registerQrRoutes(app, {
+    adminToken,
+    store,
+    publicBaseUrl,
+    authorizeAdmin,
+    rateLimit: opts.rateLimit,
   });
 
   app.get('/:code', async (request, reply) => {
